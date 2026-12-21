@@ -1,0 +1,12 @@
+PT Bridge on a Mac
+==================
+
+1. Double-click the zip to unpack it, and move the "PT-Bridge" folder anywhere you like (Documents is fine).
+2. Open the folder and double-click "index.html". It opens in your web browser. Nothing to install.
+3. Optional: drag index.html to the Dock (right side, near the Trash) so you can open it with one click.
+
+Best in Google Chrome. Safari works too, but typing your own words to translate needs Chrome.
+To always open it in Chrome: right-click index.html > Get Info > "Open with" > Google Chrome > Change All.
+
+Works without internet, except the code picture in "Send to phone".
+"Send to phone" can't open on a phone yet, because this copy lives only on your Mac. Use Print instead.

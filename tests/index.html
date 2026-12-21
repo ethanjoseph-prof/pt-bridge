@@ -1,0 +1,130 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>PT Bridge tests</title>
+<body style="font:15px system-ui;padding:20px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px">
+<div><h1>PT Bridge tests</h1><p>Drives the real app. Keep this tab in front while it runs. Anything saved on this address is put back afterwards.</p><h2 id="verdict">Running…</h2><ol id="log"></ol></div>
+<iframe id="frame" title="App under test" style="width:100%;height:90vh;border:1px solid #ccc"></iframe>
+<script>
+const before={...localStorage}
+let failures=0,animate=false,printed=0
+const wait=(ms=70)=>new Promise(r=>setTimeout(r,ms)),doc=()=>frame.contentDocument,win=()=>frame.contentWindow,app=code=>win().eval(code)
+function ok(name,pass,detail=''){const li=document.createElement('li');li.textContent=(pass?'PASS  ':'FAIL  ')+name+(pass?'':'  '+JSON.stringify(detail));li.style.color=pass?'#075':'#b00';log.append(li);if(!pass)failures++}
+async function open(path=''){
+ frame.src='about:blank';await wait()
+ await new Promise(r=>{frame.onload=r;frame.src='../index.html'+path})
+ win().scrollTo=()=>{};win().print=()=>printed++
+ if(!animate)doc().startViewTransition=undefined
+ await wait(400)
+}
+const all=s=>[...doc().querySelectorAll(s)],one=s=>doc().querySelector(s),text=s=>one(s)?.textContent||''
+const find=(words,s='button')=>all(s).find(b=>b.textContent.trim().startsWith(words))
+async function click(words,s){const b=typeof words==='string'?find(words,s):words;if(!b)throw Error('Nothing to click: '+words);b.click();await wait()}
+async function type(el,v){const w=win(),C=el.tagName==='SELECT'?w.HTMLSelectElement:el.tagName==='TEXTAREA'?w.HTMLTextAreaElement:w.HTMLInputElement;Object.getOwnPropertyDescriptor(C.prototype,'value').set.call(el,v);el.dispatchEvent(new w.Event(el.tagName==='SELECT'?'change':'input',{bubbles:true}));await wait()}
+const ask=words=>click(all('.phrases button').find(b=>b.textContent.includes(words))),shut=()=>click(one('.show header button')),heard=()=>text('.show footer p')
+async function run(){
+ localStorage.clear();await open()
+ const c=app('({exercises,phrases,cues,topics,replies,options,cuesFor,guide,T,regions,region,names,englishNames})'),five=s=>s.split('|').length===5&&s.split('|').every(Boolean)
+ // Content
+ ok('13 exercises with five languages',c.exercises.length===13&&c.exercises.every(e=>e.names.length===5&&e.names.every(Boolean)))
+ ok('Every exercise has five detailed steps in five languages',c.exercises.every(e=>c.guide[e.id]?.length===5&&c.guide[e.id].every(s=>five(s)&&s.split('|').every(x=>x.length>12))))
+ const lines=c.topics.flatMap(g=>g[1]);ok('Every phrase and form cue is in five languages, once',lines.length===59&&lines.every(x=>x.length===5&&x.every(Boolean))&&new Set(lines.map(x=>x[0])).size===lines.length,lines.length)
+ ok('All wording and answers exist in five languages',[...Object.values(c.T),...Object.values(c.options).flat()].every(five))
+ ok('Every answer form belongs to a real phrase',Object.entries(c.replies).every(([q,kinds])=>lines.some(x=>x[0]===q)&&kinds.every(k=>c.options[k]||['body','scale','language','words'].includes(k))))
+ ok('Every exercise has its own form cues',c.exercises.every(e=>{const x=c.cuesFor(e.id);return x.length===8&&x.every(Boolean)&&new Set(x).size===8}))
+ ok('Body areas keep left and right in every language',c.regions.length===18&&[0,1,2,3,4].every(i=>new Set(c.regions.map(k=>c.region(k,i))).size===18))
+ const {figure,joint}=app('({figure,joint})'),steps=[0,.1,.25,.5,.75,.9,1]
+ ok('Every movement draws a whole person',c.exercises.every(e=>steps.every(k=>{const s=figure(e.id,k,k*9);return s.length>20&&s.every(x=>/^M/.test(x.d)&&!/NaN|undefined/.test(x.d))})))
+ ok('Limbs keep their length while bending',steps.map(k=>joint([0,0],[20+60*k,30],50,49,1)).every(([a,b,d])=>Math.abs(Math.hypot(b[0]-a[0],b[1]-a[1])-50)<.01&&Math.abs(Math.hypot(d[0]-b[0],d[1]-b[1])-49)<.01))
+ // Talk
+ const said=[];win().speechSynthesis.getVoices=()=>[];win().speechSynthesis.speak=u=>said.push(u.lang+u.text)
+ ok('Opens on Talk, with two sections only',all('.tabs button').map(b=>b.textContent).join()==='Talk,Demos'&&!!one('.talk'))
+ ok('Starts in Spanish on a new device',one('.langs [aria-pressed=true]').textContent==='Español')
+ for(const [topic,list] of c.topics){await click(topic,'.topics button');ok('Topic: '+topic,text('.talk h1')===topic&&all('.phrases button').length===list.length)}
+ await click('Understand symptoms','.topics button')
+ for(const [n,voice] of [[2,'vi-VN'],[3,'zh-CN'],[4,'ar-SA'],[1,'es-US']]){await click(c.names[n],'.langs button');await ask('When did it start?');const words=lines.find(x=>x[0]==='When did it start?')[n],dir=n===4?'rtl':'ltr';ok('Shows and speaks '+voice,text('.big h2')===words&&said.at(-1)===voice+words&&one('.big').dir===dir&&one('.reply').dir===dir,said.at(-1));await shut()}
+ const knee=()=>all('.figure button').find(b=>b.title==='Rodilla derecha')
+ await ask('point to where');ok('Patient’s right is on the left of the front view',parseFloat(knee().style.left)<50);await click(knee());ok('A tap on the body reads back in English with its side',heard().includes('Right knee'),heard())
+ await click('Espalda','.switch button');ok('and on the right of the back view',parseFloat(knee().style.left)>50&&knee().getAttribute('aria-pressed')==='true')
+ await click(knee());ok('Tapping again removes it',!heard().includes('Right knee'))
+ await click('Next phrase');ok('Next phrase moves on',text('.big h2').startsWith('¿Es del lado'),text('.big h2'))
+ await click('Lado derecho');await click('Ambos lados');ok('One answer where only one makes sense',heard().includes('Both sides')&&!heard().includes('Right side'),heard());await shut()
+ await ask('makes it worse');find('Caminar').click();await click('Dormir');ok('Several answers where several make sense',heard().includes('Walking, Sleeping'),heard());await shut()
+ await ask('How much does it hurt');await click(all('.scale button')[0]);ok('Zero pain counts as an answer',heard().includes('Pain 0/10'),heard());await shut()
+ await ask('How much does it hurt');ok('Answers are gone once the card closes',!/Pain \d/.test(heard()));await shut()
+ await click('Welcome','.topics button');await ask('What language do you prefer');await click('Tiếng Việt','.choices button')
+ ok('The patient can choose the language',one('.langs [aria-pressed=true]').textContent==='Tiếng Việt'&&text('.big h2')===lines.find(x=>x[0].startsWith('What language'))[2]&&heard().includes('Vietnamese'),heard());await shut();await click('Español','.langs button')
+ ok('Only the language is saved',Object.keys(localStorage).join()==='bridge-patient-language'&&localStorage['bridge-patient-language']==='es',Object.keys(localStorage))
+ // Search and typed words
+ const box=()=>one('.finder input');await type(box(),'straight back');ok('Search finds lines in any topic',all('.phrases button').some(b=>b.textContent.includes('Keep your back straight')))
+ await type(box(),'espalda');ok('Search works in the patient’s language',all('.phrases button').length>0);await type(box(),'dont lean');ok('Search ignores apostrophes',text('.phrases').includes('Don’t lean'))
+ win().Translator={create:async o=>({translate:async s=>o.sourceLanguage+' to '+o.targetLanguage+': '+s,destroy(){}})}
+ await type(box(),'Please bring your brace');ok('Unknown words offer translation',text('.talk h1')==='No ready-made phrase')
+ await click('Translate');await wait(60);ok('Typed words are translated and marked as machine translation',text('.big h2')==='en to es: Please bring your brace'&&/sin verificar/.test(text('.big')),text('.big'))
+ await type(one('.own textarea'),'Me duele');await wait(900);ok('The patient’s own words come back in English',heard().includes('es to en: Me duele')&&heard().includes('machine translation'),heard());await shut()
+ win().Translator={create:async()=>{throw Error('none')}};await click('Translate');await wait(60);ok('Says so when no translator exists',text('.big h2').startsWith('Sin traducción')&&!!find('Try again','.show button'),text('.big h2'));await shut();await type(box(),'')
+ win().speechSynthesis.getVoices=()=>[{lang:'en-US'}];await ask('Hello');await click(one('.big .main'));ok('Says so when the device has no voice, above the open card',text('.toast').includes('Audio unavailable · Spanish')&&one('.toast').matches(':popover-open'),text('.toast'));await shut();win().speechSynthesis.getVoices=()=>[]
+ // Demos
+ await click('Demos','.tabs button');ok('All 13 demos are listed in both languages',all('.gallery article').length===13&&all('.gallery .pose').length===13&&text('.gallery strong')===c.exercises[0].names[1]&&text('.gallery .thumb span')===c.exercises[0].names[0])
+ for(const e of c.exercises){
+  await click(all('.gallery .thumb').find(b=>b.textContent.includes(e.names[0])));const v=one('.flashcard video');for(let n=0;n<40&&v.readyState<1;n++)await wait(50)
+  ok('Demo: '+e.names[0],Math.abs(v.duration-31)<.1&&v.videoWidth===960&&!v.error&&text('.deck h1')===e.names[1]&&text('.now p')===c.guide[e.id][0].split('|')[1]&&text('.now small')===c.guide[e.id][0].split('|')[0]&&all('.coach .phrases button').length===8,[v.duration,v.error?.message]);await click('All demos')}
+ await click(all('.gallery .thumb')[12]);await click('Next demo');ok('Demos wrap around',win().location.hash==='#demos/chin-tuck')
+ await click(all('.jumps button')[2]);await wait(400);const film=one('.flashcard video');ok('A step button moves the video and the caption',Math.abs(film.currentTime-11)<.3&&text('.now p')===c.guide['chin-tuck'][2].split('|')[1])
+ film.currentTime=17;await wait(500);ok('The caption follows the video',text('.now p')===c.guide['chin-tuck'][3].split('|')[1])
+ await click('Lento','.under button');const from=film.currentTime;await click(one('.film .main'));await wait(900);ok('Video plays slowly, then pauses',!film.paused&&film.playbackRate===.5&&film.currentTime>from);await click(one('.film .main'));ok('Paused',film.paused)
+ await click(one('.coach .phrases button'));ok('A form cue shows large and speaks beside the video',text('.said')==='Más despacio.'&&said.at(-1)==='es-USMás despacio.',said.at(-1))
+ await click('العربية','.langs button');await click(one('.flip'));ok('Card turns over to all steps, in Arabic',all('.howto li').length===5&&one('.flashcard').dir==='rtl');await click('Español','.langs button')
+ win().history.back();await wait(250);ok('The browser’s Back button works',win().location.hash==='#demos/mini-squat'&&text('.deck h1')===c.exercises[12].names[1],win().location.hash)
+ // Handout
+ await click('Add to handout','.crumb button');await click('All demos');await click(all('.gallery article>button:last-child')[0]);ok('Handout counts what was added',text('.handout b')==='2 demos · Spanish',text('.handout b'))
+ const squat=c.guide['mini-squat'][1].split('|');await click('Print');ok('Handout prints both languages with the detailed steps',printed===1&&all('.sheet section').length===2&&text('.sheet').includes(squat[1])&&text('.sheet').includes(squat[0]))
+ await click('Send to phone');const link=one('dialog textarea').value;ok('Handout link holds a language and exercise names only',link.endsWith('?lang=es&demos=mini-squat,chin-tuck'),link);await click('Close','dialog button')
+ await click('Clear','.handout button');ok('Handout can be cleared',!one('.handout')&&!one('.sheet'))
+ await open(link.slice(link.indexOf('?')));ok('The phone shows only those demos, in the patient’s language',all('.programme button').length===2&&!one('.tabs')&&text('.patient h1')==='Sus ejercicios'&&text('.now p')===c.guide['mini-squat'][0].split('|')[1]&&!one('.now small'))
+ await click(all('.programme button')[1]);ok('The patient can switch exercise',text('.now p')===c.guide['chin-tuck'][0].split('|')[1])
+ await type(one('.patient select'),'4');ok('The patient can change language, and Arabic reads right to left',doc().documentElement.dir==='rtl'&&text('.now p')===c.guide['chin-tuck'][0].split('|')[4])
+ await open('?lang=xx&demos=heel-raise,nonsense,%3Cb%3E');ok('A damaged link keeps what is valid',text('.patient h1')===c.exercises.find(e=>e.id==='heel-raise').names[0])
+ await open('?lang=es&demos=nonsense');ok('A useless link says so',text('.patient h1')==='No se pudo abrir este enlace')
+ await open('#handout-vi--bridge--nonsense--chin-tuck');ok('A claude.ai page link opens the handout',all('.programme button').length===2&&text('.now p')===c.guide['bridge'][0].split('|')[2])
+ await open('#bridge=abc');ok('Links from the old app open Talk safely',!!one('.talk'))
+ animate=true;await open('#demos/bridge');find('Next demo').click();await wait(900);ok('Animated moves work',win().location.hash==='#demos/straight-leg'&&text('.deck h1')===c.exercises.find(e=>e.id==='straight-leg').names[1]);animate=false
+ // Settings
+ await open('');const root=()=>doc().documentElement,white='rgb(255, 255, 255)',bg=()=>win().getComputedStyle(doc().body).backgroundColor
+ await click(one('.gear'));ok('Settings opens from the header',!!one('dialog.settings'))
+ await click('Dark','.settings button');ok('Dark mode turns on',root().dataset.look==='dark'&&bg()!==white,bg())
+ await click('Light','.settings button');ok('Light mode turns on',root().dataset.look==='light'&&bg()===white,bg())
+ await click('Larger','.settings button');await click('Less','.settings button');await click('Slower','.settings button');await click('Off','.settings button')
+ await open('');ok('Settings are kept on this device',root().dataset.look==='light'&&root().dataset.size==='larger'&&root().dataset.motion==='reduce'&&app('settings.rate')===.75&&app('settings.autoSpeak')===false)
+ let spoken=[];win().speechSynthesis.getVoices=()=>[];win().speechSynthesis.speak=u=>spoken.push(u)
+ await ask('Hello');const silent=!spoken.length;await click(one('.big .main'));ok('With reading aloud off, a phrase stays silent until the speaker is tapped, then plays slower',silent&&spoken.length===1&&spoken[0].rate===.75);await shut()
+ const fake=(name,lang)=>({name,lang,voiceURI:name,localService:true,default:false})
+ const list=[fake('Microsoft David - English (United States)','en-US'),fake('Microsoft Zira - English (United States)','en-US'),fake('Microsoft Helena - Spanish (Spain)','es-ES'),fake('Microsoft Pablo - Spanish (Spain)','es-ES'),fake('Microsoft Sabina - Spanish (Mexico)','es-MX'),fake('Google español de Estados Unidos','es-US'),
+  fake('Microsoft An - Vietnamese (Vietnam)','vi-VN'),fake('Microsoft HoaiMy Online (Natural) - Vietnamese (Vietnam)','vi-VN'),fake('Tingting','zh-CN'),fake('Maged','ar-SA'),fake('Google UK English Male','en-GB')]
+ win().speechSynthesis.getVoices=()=>list;const kind=app('voiceKind')
+ ok('Voices are sorted into female and male by name',list.map(kind).join()==='male,female,female,male,female,female,male,female,female,male,male',list.map(kind))
+ await click('Español','.langs button');await click(one('.gear'));await click('Male','.settings button')
+ ok('Male picks a male voice in each language that has one',app('chooseVoice(1).voice.name').includes('Pablo')&&app('chooseVoice(2).voice.name').includes('An')&&app('chooseVoice(0).voice.name').includes('David'))
+ ok('When a language has no male voice, it says so and uses another',!app('chooseVoice(3).kept')&&app('chooseVoice(3).voice.name')==='Tingting'&&app('chooseVoice(4).voice.name')==='Maged')
+ await click('Female','.settings button');ok('Female picks a female voice, preferring the app’s region',app('chooseVoice(1).voice.name')==='Google español de Estados Unidos'&&app('chooseVoice(2).voice.name').includes('HoaiMy'))
+ await type(one('.settings select'),'Microsoft Sabina - Spanish (Mexico)');spoken=[];win().speechSynthesis.speak=u=>spoken.push(u);win().SpeechSynthesisUtterance=function(text){this.text=text};await click('Test voice','.settings button')
+ ok('A chosen voice is used to speak',spoken.length===1&&spoken[0].voice?.name==='Microsoft Sabina - Spanish (Mexico)'&&spoken[0].lang==='es-US',spoken.map(u=>u.voice?.name))
+ await click('Reset','.settings button');ok('Reset puts every setting back',root().dataset.size==='normal'&&root().dataset.motion==='auto'&&app('settings.voice')==='any'&&app('settings.rate')===1&&app('settings.autoSpeak')===true&&!Object.keys(app('settings.picked')).length)
+ ok('Only the language and settings are saved',Object.keys(localStorage).sort().join()==='bridge-patient-language,bridge-settings'&&!/patient|answer|pain/i.test(localStorage['bridge-settings']),Object.keys(localStorage))
+ // Layout
+ const fits=()=>{const r=doc().documentElement;return r.scrollWidth<=r.clientWidth},small=()=>all('button').filter(b=>b.offsetHeight&&(b.offsetHeight<44||b.offsetWidth<40)).map(b=>(b.textContent||b.title)+' '+b.offsetWidth+'x'+b.offsetHeight)
+ for(const width of [360,768,1200]){
+  frame.style.width=width+'px';await open('')
+  for(const n of [0,1,2,3,4]){
+   const bad=[];await click(c.names[n],'.langs button');if(!fits())bad.push('talk');await click('Understand symptoms','.topics button');bad.push(...small())
+   for(const q of ['point to where','How much does it hurt','How does it feel','What makes it worse']){await ask(q);const d=one('.show');if(d.scrollWidth>d.clientWidth)bad.push(q);bad.push(...small());await shut()}
+   await click('Demos','.tabs button');if(!fits())bad.push('demos');await click(one('.thumb'));if(!fits())bad.push('demo');bad.push(...small());await click('Talk','.tabs button')
+   ok(width+'px '+c.englishNames[n]+': everything fits, and buttons are large enough',!bad.length,[...new Set(bad)])
+  }
+  await open('?lang=ar&demos=bridge,chin-tuck');ok(width+'px: handout fits',fits()&&!small().length,small())
+ }
+ localStorage.setItem('bridge-settings',JSON.stringify({size:'larger',theme:'dark'}));frame.style.width='360px';await open('')
+ {const bad=[];await click('العربية','.langs button');if(!fits())bad.push('talk');await click('Understand symptoms','.topics button');await ask('How does it feel');if(one('.show').scrollWidth>one('.show').clientWidth)bad.push('card');await shut()
+  await click('Demos','.tabs button');await click(one('.thumb'));if(!fits())bad.push('demo');await click(one('.gear'));if(one('.settings').scrollWidth>one('.settings').clientWidth)bad.push('settings')
+  ok('360px, dark, larger text, Arabic: everything fits',!bad.length&&doc().documentElement.dataset.look==='dark',bad)}
+ frame.style.width='100%'
+}
+run().catch(e=>ok('Finished without stopping early',false,String(e&&e.stack))).finally(()=>{frame.src='about:blank';setTimeout(()=>{localStorage.clear();Object.assign(localStorage,before);verdict.textContent=failures?failures+' failed':'All '+log.children.length+' checks passed'},200)})
+</script></body></html>
